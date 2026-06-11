@@ -3,9 +3,25 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
-import '../ffi/native_api.dart';
+import '../bundled_fonts.dart';
+import '../justify/prepared_line.dart';
 import '../models/models.dart';
 import 'line_common.dart';
+
+/// Engine-rasterized line: a white glyph bitmap (tinted at paint time) plus the
+/// word rects, in image-pixel space.
+class _BitmapResult {
+  final ui.Image image;
+  final int bmpWidth;
+  final int bmpHeight;
+  final List<Rect> wordRects;
+  const _BitmapResult({
+    required this.image,
+    required this.bmpWidth,
+    required this.bmpHeight,
+    required this.wordRects,
+  });
+}
 
 class JustifiedArabicBitmapLine extends StatefulWidget
     implements JustifiedArabicLineConfig {
@@ -36,9 +52,14 @@ class JustifiedArabicBitmapLine extends StatefulWidget
   @override
   final void Function(int index, String word)? onMarkerTap;
 
-  /// If null, the bundled DigitalKhatt font is loaded automatically.
+  /// If null, the bundled [font] is loaded automatically.
   @override
   final String? fontPath;
+
+  /// Bundled font to shape with when [fontPath] is null. Defaults to
+  /// [JustificationFont.defaultFont].
+  @override
+  final JustificationFont font;
 
   /// If null, the size is auto-calculated to fill the available width.
   @override
@@ -68,6 +89,7 @@ class JustifiedArabicBitmapLine extends StatefulWidget
     this.onWordTap,
     this.onMarkerTap,
     this.fontPath,
+    this.font = JustificationFont.defaultFont,
     this.fontSize,
     this.height,
     this.padding,
@@ -81,7 +103,7 @@ class JustifiedArabicBitmapLine extends StatefulWidget
 
 class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
     with JustifiedLineStateMixin<JustifiedArabicBitmapLine> {
-  RenderResult? _result;
+  _BitmapResult? _result;
   List<Rect>? _wordRects;
 
   int _renderTicket = 0;
@@ -108,8 +130,8 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
   }
 
   Future<void> _render(double width) async {
-    final fontPath = this.fontPath;
-    if (fontPath == null) return;
+    final sh = shaper;
+    if (sh == null) return;
     final ticket = ++_renderTicket;
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -125,25 +147,53 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
     );
     if (nativeSize == null) return;
 
-    final result = await ArabicTextJustification.renderLine(
-      fontPath,
-      widget.words.join(' '),
-      nativeSize,
-      nativeWidth,
+    final prepared = prepareLine(
+      sh,
+      widget.words,
+      nativeSize: nativeSize,
+      nativeWidth: nativeWidth,
       justify: widget.justify,
     );
-    if (result == null || !mounted || ticket != _renderTicket) return;
+    if (prepared.paths.isEmpty) return;
+
+    final pw = prepared.width.ceil();
+    final ph = prepared.height.ceil();
+    if (pw <= 0 || ph <= 0) return;
+
+    // Rasterize white glyphs (tinted at paint time via the color filter),
+    // shifting so the line's left edge sits at x=0 in the image.
+    final image = await rasterizePreparedLine(
+      prepared,
+      scaleX: 1,
+      scaleY: 1,
+      offsetX: -prepared.minX,
+      color: const ui.Color(0xFFFFFFFF),
+      pixelWidth: pw,
+      pixelHeight: ph,
+    );
+    if (!mounted || ticket != _renderTicket) {
+      image.dispose();
+      return;
+    }
+
+    final rects = [
+      for (final r in prepared.wordRects)
+        r.width > 0
+            ? Rect.fromLTWH(r.left - prepared.minX, r.top, r.width, r.height)
+            : Rect.zero,
+    ];
 
     setState(() {
-      _result = result;
-      _wordRects = [for (final w in result.wordRects) w.toRect()];
+      _result =
+          _BitmapResult(image: image, bmpWidth: pw, bmpHeight: ph, wordRects: rects);
+      _wordRects = rects;
       renderedWidth = width;
     });
   }
 
   void _handleTap(
     Offset localPosition,
-    RenderResult result,
+    _BitmapResult result,
     double imageLeft,
     double displayWidth,
   ) {
@@ -157,7 +207,7 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
       if (hidden != null && hidden.contains(i)) continue;
       final r = result.wordRects[i];
       if (r.width <= 0) continue;
-      if (nativeX >= r.x && nativeX <= r.x + r.width) {
+      if (nativeX >= r.left && nativeX <= r.right) {
         dispatchTap(i);
         return;
       }
@@ -166,7 +216,7 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
 
   @override
   Widget build(BuildContext context) {
-    if (fontPath == null) {
+    if (shaper == null) {
       return const SizedBox.shrink();
     }
 

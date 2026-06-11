@@ -27,6 +27,7 @@ target_compile_definitions(harfbuzz-subset PRIVATE HB_NO_PRAGMA_GCC_DIAGNOSTIC_E
 # Static library for iOS — CocoaPods/vendored_frameworks will bundle it.
 add_library(arabic_text_justification STATIC
         ../../src/harfbuzz_wrapper.cpp
+        ../../src/harfbuzz_shaper.cpp
 )
 
 target_include_directories(arabic_text_justification PRIVATE

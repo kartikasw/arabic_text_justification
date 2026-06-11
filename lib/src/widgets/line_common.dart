@@ -2,8 +2,9 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../bundled_fonts.dart';
-import '../ffi/native_api.dart';
+import '../justify/hb_shaper.dart';
 import '../models/models.dart';
+import '../platform/shaper_loader.dart';
 
 typedef ResolvedActiveState = ({double progress, bool whole});
 
@@ -54,6 +55,8 @@ abstract interface class JustifiedArabicLineConfig {
 
   String? get fontPath;
 
+  JustificationFont get font;
+
   double? get fontSize;
 
   String? get marker;
@@ -72,29 +75,29 @@ abstract interface class JustifiedArabicLineConfig {
 mixin JustifiedLineStateMixin<T extends StatefulWidget> on State<T> {
   String? fontPath;
   double? renderedWidth;
+  HbShaper? _shaper;
 
   JustifiedArabicLineConfig get _cfg => widget as JustifiedArabicLineConfig;
+
+  /// The engine shaper, or null until the font has loaded.
+  HbShaper? get shaper => _shaper;
 
   @override
   void initState() {
     super.initState();
-    final fp = _cfg.fontPath;
-    if (fp != null) {
-      fontPath = fp;
-    } else {
-      _loadBundledFont();
-    }
+    fontPath = _cfg.fontPath;
+    _loadShaper();
   }
 
   /// Call from [didUpdateWidget] with the old widget (which must implement
   /// [JustifiedArabicLineConfig]).
   void handleConfigChange(JustifiedArabicLineConfig oldCfg) {
     final cfg = _cfg;
-    if (cfg.fontPath != oldCfg.fontPath) {
+    if (cfg.fontPath != oldCfg.fontPath || cfg.font != oldCfg.font) {
       fontPath = cfg.fontPath;
       renderedWidth = null;
       resetRender();
-      if (fontPath == null) _loadBundledFont();
+      _loadShaper();
     }
     if (!listEquals(cfg.words, oldCfg.words) ||
         cfg.justify != oldCfg.justify ||
@@ -110,14 +113,14 @@ mixin JustifiedLineStateMixin<T extends StatefulWidget> on State<T> {
     required double nativeWidth,
     required double dpr,
   }) {
-    final fp = fontPath!;
     final fs = _cfg.fontSize;
     if (fs != null) return fs * dpr;
-    return ArabicTextJustification.fontSizeForWidth(
-      fp,
-      _cfg.words.join(' '),
-      nativeWidth,
-    );
+    // Auto-fit: native font size that makes the natural (unjustified) line
+    // exactly nativeWidth wide.
+    final sh = shaper!;
+    final naturalFu = sh.measure(_cfg.words.join(' '), const []).toDouble();
+    if (naturalFu <= 0) return 16 * dpr;
+    return nativeWidth * sh.unitsPerEm / naturalFu;
   }
 
   double? resolveNativeSize({
@@ -132,19 +135,12 @@ mixin JustifiedLineStateMixin<T extends StatefulWidget> on State<T> {
     final nativeHeightBudget = (height - insets.vertical) * dpr;
     if (nativeHeightBudget <= 0) return null;
 
-    const refSize = 100.0;
-    final refOutline = ArabicTextJustification.getOutline(
-      fontPath!,
-      _cfg.words.join(' '),
-      refSize,
-      nativeWidth,
-      justify: false,
-    );
-    if (refOutline == null) return null;
-    final metricRef = refOutline.ascender - refOutline.descender;
-    if (metricRef <= 0) return null;
+    final sh = shaper!;
+    final m = sh.fontMetrics;
+    final metric = (m.ascender - m.descender).toDouble();
+    if (metric <= 0) return null;
 
-    var nativeSize = nativeHeightBudget * refSize / metricRef;
+    var nativeSize = nativeHeightBudget * sh.unitsPerEm / metric;
     final minNative = 8 * dpr;
     if (nativeSize < minNative) nativeSize = minNative;
     return nativeSize;
@@ -184,8 +180,8 @@ mixin JustifiedLineStateMixin<T extends StatefulWidget> on State<T> {
   @protected
   void resetRender();
 
-  Future<void> _loadBundledFont() async {
-    final path = await JustificationFont.digitalKhatt.load();
-    if (mounted) setState(() => fontPath = path);
+  Future<void> _loadShaper() async {
+    final sh = await resolveShaper(_cfg.fontPath, font: _cfg.font);
+    if (mounted) setState(() => _shaper = sh);
   }
 }

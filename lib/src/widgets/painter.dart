@@ -25,6 +25,13 @@ class ArabicOutlinePainter extends CustomPainter {
   final double offsetX;
   final double offsetY;
 
+  /// Word indices to render at a fixed size (e.g. ayah markers that must not
+  /// scale with the body text). Their glyphs are drawn with [markerScale]
+  /// applied around the word's centre in [markerCenters].
+  final Set<int>? markerWordIndices;
+  final double markerScale;
+  final Map<int, ui.Offset>? markerCenters;
+
   ArabicOutlinePainter({
     required this.paths,
     this.pathWordIndices = const [],
@@ -47,6 +54,9 @@ class ArabicOutlinePainter extends CustomPainter {
     this.scaleY = 1.0,
     this.offsetX = 0.0,
     this.offsetY = 0.0,
+    this.markerWordIndices,
+    this.markerScale = 1.0,
+    this.markerCenters,
   });
 
   @override
@@ -98,6 +108,8 @@ class ArabicOutlinePainter extends CustomPainter {
     final hasWordMap = pathWordIndices.length == paths.length;
     final hidden = hiddenWordIndices;
     final passed = passedWordIndices;
+    final markers = markerWordIndices;
+    final scaleMarkers = markers != null && markers.isNotEmpty && markerScale != 1.0;
 
     // Pass 1: every non-hidden glyph in its base color.
     canvas.save();
@@ -125,7 +137,22 @@ class ArabicOutlinePainter extends CustomPainter {
       } else {
         p = paintDefault;
       }
-      canvas.drawPath(paths[i], p);
+
+      // Marker glyphs render at a fixed size: scale around the word's centre
+      // so they stay put while the surrounding text resizes.
+      if (scaleMarkers && markers.contains(wIdx)) {
+        final c = markerCenters?[wIdx];
+        canvas.save();
+        if (c != null) {
+          canvas.translate(c.dx, c.dy);
+          canvas.scale(markerScale, markerScale);
+          canvas.translate(-c.dx, -c.dy);
+        }
+        canvas.drawPath(paths[i], p);
+        canvas.restore();
+      } else {
+        canvas.drawPath(paths[i], p);
+      }
     }
     canvas.restore();
 
@@ -180,5 +207,7 @@ class ArabicOutlinePainter extends CustomPainter {
       scaleX != old.scaleX ||
       scaleY != old.scaleY ||
       offsetX != old.offsetX ||
-      offsetY != old.offsetY;
+      offsetY != old.offsetY ||
+      markerScale != old.markerScale ||
+      !setEquals(markerWordIndices, old.markerWordIndices);
 }

@@ -23,6 +23,7 @@ target_compile_definitions(harfbuzz-subset PRIVATE HB_NO_PRAGMA_GCC_DIAGNOSTIC_E
 
 add_library(arabic_text_justification SHARED
         ../src/harfbuzz_wrapper.cpp
+        ../src/harfbuzz_shaper.cpp
 )
 
 target_include_directories(arabic_text_justification PRIVATE

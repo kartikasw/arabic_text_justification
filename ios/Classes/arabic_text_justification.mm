@@ -7,10 +7,13 @@
 #include "arabic_text_justification.h"
 
 __attribute__((used)) static void* _atj_keepalive[] = {
-    (void*)shape_line,
-    (void*)free_line_result,
-    (void*)render_line,
-    (void*)free_render_result,
-    (void*)get_outline,
-    (void*)free_outline_result,
+    (void*)hbq_font_load,
+    (void*)hbq_font_load_bytes,
+    (void*)hbq_font_upem,
+    (void*)hbq_font_metrics,
+    (void*)hbq_font_destroy,
+    (void*)hbq_shape,
+    (void*)hbq_free_shape,
+    (void*)hbq_glyph_outline,
+    (void*)hbq_free_outline,
 };
