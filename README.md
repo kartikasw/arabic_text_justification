@@ -1,8 +1,10 @@
 # arabic_text_justification
 
-A Flutter FFI plugin for Arabic text rendering with kashida-based justification using [HarfBuzz](https://harfbuzz.github.io/) and [FreeType](https://freetype.org/).
+A Flutter plugin for Arabic text rendering with kashida-based justification using [HarfBuzz](https://harfbuzz.github.io/) and [FreeType](https://freetype.org/).
 
 Ships two line widgets plus a multi-line block for page-style layouts. Supports both **bitmap** and **vector outline** rendering.
+
+Runs on **Android, iOS, and web** — the same C shaper is used via native FFI on mobile and compiled to **WebAssembly** on web, so shaping is identical everywhere. (Web needs one script tag — see [Web](#web).)
 
 ## Demo
 
@@ -58,6 +60,37 @@ JustifiedArabicBlock(
 ```
 
 Per-line overrides (`color`, `highlightedWordIndices`, `colorSpans`, `wordProgress`, `alignment`, `justify`) go in `JustifiedArabicLineSpec`. Leave `fontSize` null to auto-fit — the block picks the size that fills a height-bounded slot, or that makes the widest natural line fill the available width when height is unbounded.
+
+Two block-level options help when the reader can resize the text:
+
+- **`preserveLineHeight: true`** — lock each row to the layout grid so changing `fontSize` only scales the glyphs (centered in their slot) and never moves the lines. Useful for keeping a mushaf's ruled lines fixed. Honored when the block has a bounded height and an explicit `fontSize`.
+- **`staticMarker: true`** (with optional `markerFontSize`) — render words containing `marker` at a fixed size so ayah marks stay put while the body text resizes. When `markerFontSize` is null it falls back to the block's auto-fit size.
+
+```dart
+JustifiedArabicBlock(
+  fontSize: fontSize,        // user-adjustable
+  marker: '۝',
+  staticMarker: true,        // ۝ markers keep a fixed size
+  preserveLineHeight: true,  // lines stay on the grid as fontSize changes
+  lines: lines,
+)
+```
+
+### Bundled fonts
+
+Two fonts ship with the package, selected via the `font` parameter (on the line, bitmap, and block widgets):
+
+- **`JustificationFont.madinah`** (default) — kashida via static `cvNN` glyph variants.
+- **`JustificationFont.digitalKhatt`** — kashida via the font's `LTAT`/`RTAT` variable-font tatweel axes.
+
+Both elongate letters to fill the line; the engine picks the right strategy from the font automatically.
+
+```dart
+JustifiedArabicBlock(
+  font: JustificationFont.digitalKhatt,
+  lines: lines,
+)
+```
 
 ### Render a justified RTL line
 
@@ -178,9 +211,25 @@ JustifiedArabicLine(
 
 ---
 
+## Web
+
+On web the shaper runs as WebAssembly. The package ships the prebuilt module at `web/hbq.js` + `web/hbq.wasm` (rebuild with `scripts/build_web.sh`. Two one-time steps in your app:
+
+1. Copy `hbq.js` and `hbq.wasm` into your app's `web/` folder.
+2. Load the module before Flutter boots, in `web/index.html`:
+
+```html
+<body>
+  <script src="hbq.js"></script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+```
+
+---
+
 ## Example
 
-- [`example/`](https://github.com/kartikasw/arabic_text_justification/tree/master/example) — six tabs cover the Widget (taps, line height, font size), Bitmap, timer-driven progress animation, the memorization / reveal mode, a regex-based tajweed demo, and a multi-line Block page. The menu icon opens a Mushaf page comparing block vs. line-by-line composition on the same slot.
+- [`example/`](https://github.com/kartikasw/arabic_text_justification/tree/master/example) — tabs cover the Widget (taps, line height, font size), Bitmap, timer-driven progress animation, the memorization / reveal mode, a regex-based tajweed demo, and a multi-line Block page. The menu icon opens a Mushaf page comparing block vs. line-by-line composition on the same slot.
 
 ---
 

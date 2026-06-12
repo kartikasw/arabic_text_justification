@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Add **web (WASM) support**: the HarfBuzz/FreeType shaper compiles to WebAssembly via Emscripten (`scripts/build_web.sh`).
+- Add a `font` parameter (`JustificationFont`) to `JustifiedArabicLine`, `JustifiedArabicBitmapLine`, and `JustifiedArabicBlock` to select the bundled font; export `JustificationFont` (`madinah`, `digitalKhatt`).
+- Add `preserveLineHeight` to `JustifiedArabicBlock`: lock each row to the layout grid so changing `fontSize` no longer moves the lines (glyphs centered in a fixed slot).
+- Add `staticMarker` / `markerFontSize` to `JustifiedArabicBlock`: render markers (e.g. ayah marks) at a fixed size while the body text resizes; falls back to the block's auto-fit size.
+
 ## 0.4.0
 
 - Add `JustifiedArabicBlock` for multi-line rendering with a shared font size
