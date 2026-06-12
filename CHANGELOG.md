@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Fix word highlights to render as continuous gap-filled blocks
+
 ## 0.5.0
 
 - Add **web (WASM) support**: the HarfBuzz/FreeType shaper compiles to WebAssembly via Emscripten (`scripts/build_web.sh`).

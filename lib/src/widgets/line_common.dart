@@ -44,6 +44,76 @@ class DisplayTransform {
     }
     return out;
   }
+
+  ({double left, double right})? _filledExtent(
+      int index, List<Rect> wordRects) {
+    if (index < 0 || index >= wordRects.length) return null;
+    if (excluding != null && excluding!.contains(index)) return null;
+    final r = wordRects[index];
+    if (r.width <= 0) return null;
+    var left = r.left;
+    var right = r.right;
+    for (final n in [index - 1, index + 1]) {
+      if (n < 0 || n >= wordRects.length) continue;
+      if (excluding != null && excluding!.contains(n)) continue;
+      final nr = wordRects[n];
+      if (nr.width <= 0) continue;
+      if (nr.left >= r.right) {
+        final mid = (r.right + nr.left) / 2;
+        if (mid > right) right = mid;
+      } else if (nr.right <= r.left) {
+        final mid = (r.left + nr.right) / 2;
+        if (mid < left) left = mid;
+      }
+    }
+    return (left: left, right: right);
+  }
+
+  Rect? mapSingleFilled(int index, List<Rect> wordRects) {
+    final e = _filledExtent(index, wordRects);
+    if (e == null) return null;
+    return Rect.fromLTWH(
+      offsetX + scale * e.left,
+      top,
+      scale * (e.right - e.left),
+      height,
+    );
+  }
+
+  List<Rect> mapMerged(Iterable<int> indices, List<Rect> wordRects) {
+    final sorted = indices.toList()..sort();
+    final out = <Rect>[];
+    double? runLeft, runRight;
+    int? prev;
+    void flush() {
+      if (runLeft != null && runRight != null) {
+        out.add(Rect.fromLTWH(
+          offsetX + scale * runLeft!,
+          top,
+          scale * (runRight! - runLeft!),
+          height,
+        ));
+      }
+      runLeft = null;
+      runRight = null;
+    }
+
+    for (final i in sorted) {
+      final e = _filledExtent(i, wordRects);
+      if (e == null) continue;
+      if (runLeft != null && prev != null && i == prev + 1) {
+        if (e.left < runLeft!) runLeft = e.left;
+        if (e.right > runRight!) runRight = e.right;
+      } else {
+        flush();
+        runLeft = e.left;
+        runRight = e.right;
+      }
+      prev = i;
+    }
+    flush();
+    return out;
+  }
 }
 
 /// Fields the mixin reads off the owning widget. Both [JustifiedArabicLine]
