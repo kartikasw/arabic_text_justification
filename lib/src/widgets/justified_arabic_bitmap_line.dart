@@ -293,7 +293,7 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
                 height: displayHeight,
               ).mapAll(hidden, wordRects);
 
-        final highlights = fullHeight.mapAll(
+        final highlights = fullHeight.mapMerged(
           widget.highlightedWordIndices ?? const <int>{},
           wordRects,
         );
@@ -320,12 +320,12 @@ class _JustifiedArabicBitmapLineState extends State<JustifiedArabicBitmapLine>
           final passed = progress.passedWordIndices;
           if (passed != null &&
               (passedHighlightColor != null || passedColor != null)) {
-            passedRects = imageArea.mapAll(passed, wordRects);
+            passedRects = imageArea.mapMerged(passed, wordRects);
           }
 
           final activeIdx = progress.activeWordIndex;
           if (activeIdx != null) {
-            activeRect = imageArea.mapSingle(activeIdx, wordRects);
+            activeRect = imageArea.mapSingleFilled(activeIdx, wordRects);
           }
         }
 

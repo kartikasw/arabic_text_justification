@@ -310,7 +310,7 @@ class _JustifiedArabicLineState extends State<JustifiedArabicLine>
           excluding: hidden,
         );
 
-        final highlights = fullHeight.mapAll(
+        final highlights = fullHeight.mapMerged(
           widget.highlightedWordIndices ?? const <int>{},
           prepared.wordRects,
         );
@@ -338,12 +338,12 @@ class _JustifiedArabicLineState extends State<JustifiedArabicLine>
           activeProgress = active.progress;
 
           if (passedIndices != null && passedHighlightColor != null) {
-            passedRects = fullHeight.mapAll(passedIndices, prepared.wordRects);
+            passedRects = fullHeight.mapMerged(passedIndices, prepared.wordRects);
           }
 
           final ai = progress.activeWordIndex;
           if (ai != null) {
-            final rect = fullHeight.mapSingle(ai, prepared.wordRects);
+            final rect = fullHeight.mapSingleFilled(ai, prepared.wordRects);
             if (rect != null) {
               activeIdx = ai;
               activeRect = rect;
