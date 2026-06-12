@@ -1,5 +1,5 @@
 PODS:
-  - arabic_text_justification (0.2.0):
+  - arabic_text_justification (0.4.0):
     - Flutter
   - Flutter (1.0.0)
   - path_provider_foundation (0.0.1):
@@ -20,7 +20,7 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/path_provider_foundation/darwin"
 
 SPEC CHECKSUMS:
-  arabic_text_justification: ae59dea1903993fc4c8b2b7d8b8b017f5354b39f
+  arabic_text_justification: 7bbfeff1111c72c82ddbc5a664157c479850b399
   Flutter: e0871f40cf51350855a761d2e70bf5af5b9b5de7
   path_provider_foundation: 080d55be775b7414fd5a5ef3ac137b97b097e564
 

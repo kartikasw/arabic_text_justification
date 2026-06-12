@@ -1,24 +1,21 @@
-import 'dart:io';
+import 'dart:typed_data' show Uint8List;
 
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 enum JustificationFont {
+  madinah('madina.otf'),
   digitalKhatt('digitalkhatt.otf');
+
+  static const JustificationFont defaultFont = madinah;
 
   const JustificationFont(this.fileName);
 
   final String fileName;
 
-  String get _assetKey => 'packages/arabic_text_justification/assets/$fileName';
+  String get assetKey => 'packages/arabic_text_justification/assets/$fileName';
 
-  Future<String> load() async {
-    final dir = await getApplicationSupportDirectory();
-    final file = File('${dir.path}/$fileName');
-    if (!await file.exists()) {
-      final data = await rootBundle.load(_assetKey);
-      await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
-    }
-    return file.path;
+  Future<Uint8List> loadBytes() async {
+    final data = await rootBundle.load(assetKey);
+    return data.buffer.asUint8List();
   }
 }

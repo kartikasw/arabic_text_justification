@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds a static XCFramework with device (arm64) and simulator (arm64 + x86_64)
-# slices, then writes it to ios/Frameworks/arabic_text_justification.xcframework
-# for the podspec to pick up as a vendored_framework.
-
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/.build/ios"
 OUT="$ROOT/ios/Frameworks"
@@ -37,7 +33,11 @@ build_slice() {
   SYSROOT_PATH=$(xcrun --sdk "$SYSROOT" --show-sdk-path)
 
   echo "==> Configuring $SLICE_NAME (sdk=$SYSROOT archs=$ARCHS)"
+  # CMAKE_POLICY_VERSION_MINIMUM lets the bundled HarfBuzz/FreeType (which still
+  # declare cmake_minimum_required < 3.5) configure under CMake 4.x, whose
+  # default removed pre-3.5 compatibility.
   "$CMAKE" -S "$ROOT/native/ios" -B "$BDIR" -G "Unix Makefiles" \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_SYSROOT="$SYSROOT_PATH" \
     -DCMAKE_OSX_ARCHITECTURES="$ARCHS" \

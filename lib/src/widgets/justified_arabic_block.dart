@@ -2,8 +2,9 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../bundled_fonts.dart';
-import '../ffi/native_api.dart';
+import '../justify/hb_shaper.dart';
 import '../models/models.dart';
+import '../platform/shaper_loader.dart';
 import 'justified_arabic_line.dart';
 
 typedef BlockWordTap = void Function(
@@ -83,13 +84,40 @@ class JustifiedArabicBlock extends StatefulWidget {
   /// Vertical gap between adjacent lines.
   final double lineSpacing;
 
+  /// Lock each row's height to the layout grid so changing [fontSize] does not
+  /// move the lines. Honored only when the block has a bounded height and an
+  /// explicit [fontSize].
+  ///
+  /// When false (default), the row height tracks [fontSize] — bigger font,
+  /// taller rows, the whole block grows. When true, every row keeps the slot
+  /// height the container affords (`contentHeight / lines.length`) and the
+  /// glyphs render at [fontSize] centered within that slot. This keeps lines
+  /// pinned to a fixed grid (e.g. a mushaf's ruled lines) while the reader
+  /// scales the text up or down.
+  ///
+  /// Has no effect when [fontSize] is null (the glyphs already fill the slot)
+  /// or when the block's height is unbounded (there is no grid to lock to).
+  final bool preserveLineHeight;
+
   final EdgeInsetsGeometry? padding;
 
   final String? fontPath;
 
+  final JustificationFont font;
+
   /// Text that identifies a word as a marker (e.g. '۝'). Routed to
   /// [onMarkerTap] when tapped, otherwise to [onWordTap].
   final String? marker;
+
+  /// When true, words containing [marker] render at a fixed size so resizing
+  /// the body text (via [fontSize]) leaves the marker unchanged. The size is
+  /// [markerFontSize], or — when that's null — the block's auto-fit ("optimal")
+  /// size. No effect when [marker] is null.
+  final bool staticMarker;
+
+  /// Fixed display size for markers when [staticMarker] is on. When null, the
+  /// marker falls back to the block's auto-fit size.
+  final double? markerFontSize;
 
   final BlockWordTap? onWordTap;
 
@@ -103,9 +131,13 @@ class JustifiedArabicBlock extends StatefulWidget {
     this.highlightColor = const Color(0x332196F3),
     this.fontSize,
     this.lineSpacing = 0,
+    this.preserveLineHeight = false,
     this.padding,
     this.fontPath,
+    this.font = JustificationFont.defaultFont,
     this.marker,
+    this.staticMarker = false,
+    this.markerFontSize,
     this.onWordTap,
     this.onMarkerTap,
   });
@@ -116,7 +148,14 @@ class JustifiedArabicBlock extends StatefulWidget {
 
 class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
   String? _fontPath;
+  HbShaper? _shaper;
   double? _resolvedDisplaySize;
+  // Fixed per-row box height (display px) when [preserveLineHeight] is active;
+  // null means rows size to their glyph box (default behavior).
+  double? _resolvedLineBox;
+  // Fixed marker size (display px) when [staticMarker] is active; null means
+  // markers scale with the body text.
+  double? _resolvedMarkerSize;
   double? _resolvedForWidth;
   double? _resolvedForHeight;
 
@@ -129,28 +168,28 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
   @override
   void initState() {
     super.initState();
-    final fp = widget.fontPath;
-    if (fp != null) {
-      _fontPath = fp;
-    } else {
-      _loadBundledFont();
-    }
+    _fontPath = widget.fontPath;
+    _loadShaper();
   }
 
   @override
   void didUpdateWidget(JustifiedArabicBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (widget.fontPath != oldWidget.fontPath) {
+    if (widget.fontPath != oldWidget.fontPath || widget.font != oldWidget.font) {
       _fontPath = widget.fontPath;
       _invalidateSize();
-      if (_fontPath == null) _loadBundledFont();
+      _loadShaper();
     }
 
     // Only *word content* and the explicit fontSize affect calibration.
     // Per-line style changes (color, highlights, justify, spans, progress)
     // rebuild the children automatically without re-running calibration.
     if (widget.fontSize != oldWidget.fontSize ||
+        widget.preserveLineHeight != oldWidget.preserveLineHeight ||
+        widget.lineSpacing != oldWidget.lineSpacing ||
+        widget.staticMarker != oldWidget.staticMarker ||
+        widget.markerFontSize != oldWidget.markerFontSize ||
         _wordsChanged(widget.lines, oldWidget.lines)) {
       _invalidateSize();
     }
@@ -165,6 +204,8 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
 
   void _invalidateSize() {
     _resolvedDisplaySize = null;
+    _resolvedLineBox = null;
+    _resolvedMarkerSize = null;
     _resolvedForWidth = null;
     _resolvedForHeight = null;
   }
@@ -178,72 +219,81 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
     return false;
   }
 
-  Future<void> _loadBundledFont() async {
-    final path = await JustificationFont.digitalKhatt.load();
-    if (mounted) setState(() => _fontPath = path);
+  Future<void> _loadShaper() async {
+    final sh = await resolveShaper(widget.fontPath, font: widget.font);
+    if (mounted) setState(() => _shaper = sh);
   }
 
-  double? _computeSharedDisplaySize(
+  /// Resolves the shared glyph [fontSize] (display px); the fixed per-row
+  /// [lineBox] height when [preserveLineHeight] applies (else null); and the
+  /// fixed [markerSize] when [staticMarker] is on (else null). The body size is
+  /// the caller's [fontSize] or the auto-fit size; the marker falls back to
+  /// that same auto-fit ("optimal") size when [markerFontSize] is unset.
+  ({double fontSize, double? lineBox, double? markerSize})? _computeLayout(
     double contentWidth,
     double contentHeight,
   ) {
-    final explicit = widget.fontSize;
-    if (explicit != null) return explicit;
-
-    final fp = _fontPath;
-    if (fp == null) return null;
+    final sh = _shaper;
+    if (sh == null) return null;
     if (widget.lines.isEmpty) return null;
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final nativeWidth = contentWidth * dpr;
     if (nativeWidth <= 0) return null;
 
-    // Prefer height-based sizing when the slot has a bounded height:
-    // row height is a pure function of fontSize and font metrics, so
-    // every block with the same line count + height renders at the
-    // exact same size. That's what makes PageView-of-blocks match
-    // visually without any cross-block calibration.
-    //
-    // Width is handled per line by kashida. If a line's natural width
-    // exceeds the slot at the chosen size, that's a content density
-    // problem (tell the layout designer), not a sizing decision.
+    final explicit = widget.fontSize;
+
+    // The auto-fit ("optimal") display size, plus the grid slot height when the
+    // block has a bounded height. Prefer height-based sizing: row height is a
+    // pure function of fontSize and font metrics, so every block with the same
+    // line count + height renders at the same size (PageView-of-blocks match
+    // without cross-block calibration). Width is handled per line by kashida.
+    double? optimal;
+    double? slotDisplay;
     if (contentHeight.isFinite && contentHeight > 0) {
-      const refSize = 100.0;
-      final refText = widget.lines.first.words.join(' ');
-      final refOutline = ArabicTextJustification.getOutline(
-        fp,
-        refText,
-        refSize,
-        nativeWidth,
-        justify: false,
-      );
-      if (refOutline != null) {
-        final metricRef = refOutline.ascender - refOutline.descender;
-        if (metricRef > 0) {
-          final n = widget.lines.length;
-          final nativeHeight = contentHeight * dpr;
-          final nativeSpacing = widget.lineSpacing * dpr;
-          // Reserve one display pixel per row as a safety buffer.
-          // Subpixel rounding accumulates across N per-line heights and
-          // can push a mathematically-exact fit a few pixels over the
-          // slot; the buffer absorbs that without visibly changing
-          // layout (1 px × dpr per row in native space).
-          final safetyNative = n * dpr;
-          final availForGlyphs =
-              nativeHeight - (n - 1) * nativeSpacing - safetyNative;
-          if (availForGlyphs > 0) {
-            // metricRef scales linearly with fontSize, so size fitting
-            // height is (available / N) / (metricRef / refSize).
-            final heightNative =
-                (availForGlyphs / n) * (refSize / metricRef);
-            return heightNative / dpr;
-          }
+      final m = sh.fontMetrics;
+      final metric = (m.ascender - m.descender).toDouble();
+      if (metric > 0) {
+        final n = widget.lines.length;
+        final nativeHeight = contentHeight * dpr;
+        final nativeSpacing = widget.lineSpacing * dpr;
+        // Reserve one display pixel per row as a safety buffer (subpixel
+        // rounding accumulates across N per-line heights).
+        final safetyNative = n * dpr;
+        final availForGlyphs =
+            nativeHeight - (n - 1) * nativeSpacing - safetyNative;
+        if (availForGlyphs > 0) {
+          final slotNative = availForGlyphs / n; // per-row box, native px
+          slotDisplay = slotNative / dpr;
+          optimal = (slotNative * (sh.unitsPerEm / metric)) / dpr;
         }
       }
     }
+    final needOptimal = explicit == null ||
+        (widget.staticMarker && widget.markerFontSize == null);
+    if (optimal == null && needOptimal) {
+      optimal = _widthFitDisplaySize(sh, nativeWidth, dpr);
+    }
+    if (needOptimal && optimal == null) return null;
 
-    // Fallback: unbounded-height slot (e.g. inside a plain Column).
-    // Pick the size that makes the widest natural line fill contentWidth.
+    final body = explicit ?? optimal!;
+    // preserveLineHeight only locks rows to the grid when there's a bounded
+    // slot AND the caller fixed the font size (otherwise glyphs already fill).
+    final lineBox =
+        (widget.preserveLineHeight && explicit != null) ? slotDisplay : null;
+    final markerSize =
+        widget.staticMarker ? (widget.markerFontSize ?? optimal) : null;
+
+    return (fontSize: body, lineBox: lineBox, markerSize: markerSize);
+  }
+
+  /// Display size that makes the widest natural justified line fill
+  /// [nativeWidth]. Null when nothing measurable.
+  double? _widthFitDisplaySize(HbShaper sh, double nativeWidth, double dpr) {
+    // "Natural" means un-stretched: reset the tatweel axis so a previous line's
+    // justification doesn't skew the measurement on variable fonts (no-op for
+    // static fonts).
+    sh.setTatweel(0);
     final texts = <String>[
       for (final spec in widget.lines)
         if (spec.justify ?? widget.justify) spec.words.join(' '),
@@ -251,9 +301,13 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
     final calibrationTexts = texts.isNotEmpty
         ? texts
         : [for (final spec in widget.lines) spec.words.join(' ')];
-    final widthNative = ArabicTextJustification.calibrateFontSize(
-        fp, calibrationTexts, nativeWidth);
-    return widthNative / dpr;
+    var maxNaturalFu = 0.0;
+    for (final t in calibrationTexts) {
+      final w = sh.measure(t, const []).toDouble();
+      if (w > maxNaturalFu) maxNaturalFu = w;
+    }
+    if (maxNaturalFu <= 0) return null;
+    return (nativeWidth * sh.unitsPerEm / maxNaturalFu) / dpr;
   }
 
   void _ensureTapAdapters() {
@@ -283,7 +337,7 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
 
   @override
   Widget build(BuildContext context) {
-    if (_fontPath == null) return const SizedBox.shrink();
+    if (_shaper == null) return const SizedBox.shrink();
     if (widget.lines.isEmpty) return const SizedBox.shrink();
 
     final insets =
@@ -307,15 +361,18 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
         if (_resolvedDisplaySize == null ||
             _resolvedForWidth != contentWidth ||
             _resolvedForHeight != contentHeight) {
-          final size =
-              _computeSharedDisplaySize(contentWidth, contentHeight);
-          if (size == null) return const SizedBox.shrink();
-          _resolvedDisplaySize = size;
+          final layout = _computeLayout(contentWidth, contentHeight);
+          if (layout == null) return const SizedBox.shrink();
+          _resolvedDisplaySize = layout.fontSize;
+          _resolvedLineBox = layout.lineBox;
+          _resolvedMarkerSize = layout.markerSize;
           _resolvedForWidth = contentWidth;
           _resolvedForHeight = contentHeight;
         }
 
         final sharedSize = _resolvedDisplaySize!;
+        final sharedLineBox = _resolvedLineBox;
+        final sharedMarkerSize = _resolvedMarkerSize;
         _ensureTapAdapters();
         final wordTaps = _wordTapAdapters!;
         final markerTaps = _markerTapAdapters!;
@@ -340,7 +397,10 @@ class _JustifiedArabicBlockState extends State<JustifiedArabicBlock> {
               wordProgress: spec.wordProgress,
               alignment: spec.alignment,
               fontSize: sharedSize,
+              lineBoxHeight: sharedLineBox,
+              markerFontSize: sharedMarkerSize,
               fontPath: _fontPath,
+              font: widget.font,
               marker: widget.marker,
               onWordTap: wordTaps[i],
               onMarkerTap: markerTaps[i],
